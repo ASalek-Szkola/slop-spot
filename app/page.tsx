@@ -27,35 +27,70 @@ export default async function HomePage() {
           </div>
         )}
         {books.map((book: any) => (
-          <div key={book.id} className="border border-cookie-border bg-cookie-bg p-6 md:p-8 rounded-[var(--radius-modal)] shadow-sm hover:shadow-md transition-shadow">
-            <h2 className="text-2xl font-bold mb-6 flex items-center gap-2">
-              <span className="w-8 h-8 rounded bg-bg flex items-center justify-center text-sm shadow-sm border border-separator">📚</span>
+          <div key={book.id} className="border border-white/5 bg-[#1a1a1a] p-6 lg:p-10 rounded-[24px] shadow-2xl relative overflow-hidden transition-all hover:bg-[#1e1e1e]">
+            {/* Background Accent */}
+            <div className="absolute top-0 right-0 w-64 h-64 bg-btn-primary/5 blur-[100px] pointer-events-none" />
+            
+            <h2 className="text-3xl font-bold mb-8 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-btn-primary to-secondary flex items-center justify-center text-xl shadow-lg ring-1 ring-white/20">
+                📚
+              </div>
               {book.title}
             </h2>
-            <div className="grid gap-6 ml-2 md:ml-6">
-              {book.chapters.map((chapter: any) => (
-                <div key={chapter.id} className="border-l-2 border-separator hover:border-secondary transition-colors pl-5">
-                  <h3 className="text-lg font-semibold mb-3 text-secondary">{chapter.title}</h3>
-                  <div className="flex flex-wrap gap-3">
-                    {chapter.tasks.map((task: any) => {
-                      const chapterNum = chapter.title.split('.')[0].trim();
-                      return (
-                        <Link 
-                          key={task.id} 
-                          href={`/tasks/${chapterNum}-${task.taskNumber}`}
-                          className="px-5 py-2.5 bg-btn-secondary hover:bg-btn-secondary-hover text-btn-secondary-text rounded-[var(--radius-btn)] transition-all text-sm font-bold shadow-sm active:scale-95"
-                        >
-                          Zadanie {task.taskNumber}
-                        </Link>
-                      );
-                    })}
-                    {chapter.tasks.length === 0 && (
-                      <span className="text-sm italic text-secondary/50">Brak zadań</span>
+
+            <div className="space-y-10">
+              {book.chapters.map((chapter: any) => {
+                const chapterNum = chapter.title.split('.')[0].trim();
+                
+                // Natural Sort: Sort tasks by parsing taskNumber as integer
+                const sortedTasks = [...chapter.tasks].sort((a, b) => {
+                  const numA = parseInt(a.taskNumber.replace(/\D/g, '')) || 0;
+                  const numB = parseInt(b.taskNumber.replace(/\D/g, '')) || 0;
+                  return numA - numB;
+                });
+
+                return (
+                  <div key={chapter.id} className="relative pl-8 border-l border-white/10 group">
+                    <div className="absolute top-0 left-[-1px] w-[2px] h-6 bg-gradient-to-b from-btn-primary to-transparent" />
+                    
+                    <h3 className="text-xl font-semibold mb-5 text-[#e3e3e3] group-hover:text-btn-primary transition-colors">
+                      {chapter.title}
+                    </h3>
+
+                    {sortedTasks.length > 0 ? (
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(50px,1fr))] gap-2.5">
+                        {sortedTasks.map((task: any) => {
+                          const isSolved = task.cachedAnswer && task.cachedAnswer.trim().length > 0;
+                          return (
+                            <Link 
+                              key={task.id} 
+                              href={`/tasks/${chapterNum}-${task.taskNumber}`}
+                              title={`Zadanie ${task.taskNumber}`}
+                              className={`
+                                aspect-square flex items-center justify-center rounded-lg text-sm font-bold transition-all transform active:scale-90
+                                ${isSolved 
+                                  ? 'bg-btn-primary text-white shadow-[0_0_15px_rgba(var(--btn-primary-rgb),0.3)] hover:brightness-110' 
+                                  : 'bg-white/5 text-[#a0a0a0] hover:bg-white/10 hover:text-white border border-white/5'
+                                }
+                              `}
+                            >
+                              {task.taskNumber}
+                              {isSolved && (
+                                <div className="absolute top-1 right-1 w-1.5 h-1.5 bg-white rounded-full" />
+                              )}
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-sm italic text-[#666]">Brak zadań w tym rozdziale</p>
                     )}
                   </div>
-                </div>
-              ))}
-              {book.chapters.length === 0 && <span className="text-sm italic text-secondary">Brak rozdziałów</span>}
+                );
+              })}
+              {book.chapters.length === 0 && (
+                <p className="text-sm italic text-[#666] text-center py-4 border border-dashed border-white/5 rounded-xl">Brak rozdziałów</p>
+              )}
             </div>
           </div>
         ))}

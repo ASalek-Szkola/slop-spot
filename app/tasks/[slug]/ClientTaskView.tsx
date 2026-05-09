@@ -103,27 +103,53 @@ export default function ClientTaskView({
         accumulated += chunk;
         chunkCount++;
         
-        // Detect infinite loops in thinking (check every 50 chunks to reduce overhead)
-        if (phase === 'thinking' && chunkCount % 50 === 0) {
-          // Split by newlines, sentences or SPACES to catch short repeating codes
-          const phrases = accumulated.split(/[.!?\n\s,;]+/).map(l => l.trim()).filter(l => l.length >= 5);
-          const counts: Record<string, number> = {};
-          for (const phrase of phrases) {
-            counts[phrase] = (counts[phrase] || 0) + 1;
-            if (counts[phrase] >= 35) {
-              console.warn("Infinite loop detected in model thinking. Stopping.");
-              loopDetected = true;
-              break;
+        // Detect infinite loops (check every 50 chunks to reduce overhead)
+        if (chunkCount % 50 === 0) {
+          // Detect loops in CURRENT phase text
+          let textToVerify = "";
+          if (phase === 'thinking') {
+             textToVerify = accumulated.split("%%THINKING_DONE%%")[0];
+          } else {
+             textToVerify = accumulated.split("%%THINKING_DONE%%").slice(1).join("");
+          }
+
+          if (textToVerify.length > 100) {
+            // Silnik słowny: 100-phrase window (limit 30)
+            const allPhrases = textToVerify.split(/[.!?\n\s,;]+/).map(l => l.trim()).filter(l => l.length >= 8);
+            const recentPhrases = allPhrases.slice(-100);
+            const counts: Record<string, number> = {};
+            for (const phrase of recentPhrases) {
+              counts[phrase] = (counts[phrase] || 0) + 1;
+              if (counts[phrase] >= 30) {
+                console.warn(`Infinite loop detected in ${phase}. Stopping.`);
+                loopDetected = true;
+                break;
+              }
+            }
+
+            if (!loopDetected) {
+              // Silnik liniowy: 15 repetitions in last 30 lines
+              const allLines = textToVerify.split('\n').map(l => l.trim()).filter(l => l.length > 5);
+              const recentLines = allLines.slice(-30);
+              const lineCounts: Record<string, number> = {};
+              for (const line of recentLines) {
+                lineCounts[line] = (lineCounts[line] || 0) + 1;
+                if (lineCounts[line] >= 15) {
+                  console.warn(`Infinite loop detected in ${phase} (identical lines). Stopping.`);
+                  loopDetected = true;
+                  break;
+                }
+              }
             }
           }
-          if (loopDetected) {
-            // Stop gracefully — abort and exit
-            controller.abort();
-            setShowThinking(false);
-            setIsGenerating(false);
-            setError("Wykryto zapętlenie modelu. Generowanie przerwane automatycznie.");
-            break;
-          }
+        }
+
+        if (loopDetected) {
+          abortController?.abort();
+          setIsGenerating(false);
+          setShowThinking(false);
+          setError("Wykryto zapętlenie modelu. Generowanie przerwane automatycznie.");
+          break;
         }
 
         // Check for server-side abort signal

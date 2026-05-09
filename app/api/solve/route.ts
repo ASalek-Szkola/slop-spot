@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getTaskImagesAsBase64 } from "@/lib/tasks";
+import { AVAILABLE_MODELS } from "@/lib/models";
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,7 +11,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing chapterId or taskNumber" }, { status: 400 });
     }
 
-    const selectedModel = model || "qwen3.5:0.8b";
+    const selectedModelId = model || "qwen3.5:0.8b";
+    const selectedModel = AVAILABLE_MODELS.find(m => m.id === selectedModelId);
+    const useThinking = selectedModel?.supportsThinking ?? false;
 
     // 1. Check if cachedAnswer exists in DB
     const task = await prisma.task.findUnique({
@@ -46,7 +49,9 @@ Wymagania dotyczące stylu i metodyki rozwiązania:
 4. Dowody matematyczne: W zadaniach typu "Wykaż, że...", przeprowadzaj ścisły, logiczny dowód. Jasno uzasadniaj znaki wyrażeń. Dowód bezwzględnie kończ sformułowaniem "c.n.d.".
 5. Wielomiany i nierówności: Przy rozwiązywaniu nierówności wyższego stopnia, określaj krotności pierwiastków i opisuj wnioski z tzw. "wężyka" znaków.
 6. Rozpatrywanie przypadków: Jeśli zadanie tego wymaga (np. równania z wartością bezwzględną, zadania z parametrem), rozpisz precyzyjnie założenia dla każdego przypadku.
-7. Przejrzystość: Wynik końcowy każdego podpunktu i całego zadania wyraźnie oznacz słowem "Odpowiedź:" lub "Odp:".`;
+7. Przejrzystość: Wynik końcowy każdego podpunktu i całego zadania wyraźnie oznacz słowem "Odpowiedź:" lub "Odp:".
+
+BARDZO WAŻNE: Twoje "myślenie" (thinking process) powinno być zwięzłe i celowe. Nie powtarzaj wielokrotnie tych samych kroków, definicji zadania ani tych samych fragmentów kodu/LaTeX w procesie myślenia. Przejdź do konkretnych obliczeń i odpowiedzi gdy tylko zidentyfikujesz właściwą metodę.`;
 
     // 3. Connect to local Ollama API
     // Dedicated AbortController for the Ollama connection.
@@ -62,7 +67,7 @@ Wymagania dotyczące stylu i metodyki rozwiązania:
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: selectedModel,
+        model: selectedModelId,
         messages: [
           {
             role: "user",
@@ -70,7 +75,7 @@ Wymagania dotyczące stylu i metodyki rozwiązania:
             images: ollamaImages.length > 0 ? ollamaImages : undefined
           }
         ],
-        think: true, // native Qwen3.5 thinking support
+        think: useThinking,
         options: {
           num_keep: 0,
           num_ctx: 8192
@@ -167,24 +172,46 @@ Wymagania dotyczące stylu i metodyki rozwiązania:
               try {
                 const parsed = JSON.parse(line);
 
+                // Helper for anti-loop check
+                const checkLoop = (text: string, type: string) => {
+                  if (!text || text.length < 100) return false;
+                  
+                  // Silnik słowny: 100-phrase window (limit 30)
+                  const allPhrases = text.split(/[.!?\n\s,;]+/).map(l => l.trim()).filter(l => l.length >= 8);
+                  const recentPhrases = allPhrases.slice(-100);
+                  const counts: Record<string, number> = {};
+                  for (const phrase of recentPhrases) {
+                    counts[phrase] = (counts[phrase] || 0) + 1;
+                    if (counts[phrase] >= 30) {
+                      console.error(`SERVER ANTI-LOOP (${type}): Aborting stuck model!`);
+                      return true;
+                    }
+                  }
+
+                  // Silnik liniowy: 15 repetitions in last 30 lines
+                  const allLines = text.split('\n').map(l => l.trim()).filter(l => l.length > 5);
+                  const recentLines = allLines.slice(-30);
+                  const lineCounts: Record<string, number> = {};
+                  for (const line of recentLines) {
+                    lineCounts[line] = (lineCounts[line] || 0) + 1;
+                    if (lineCounts[line] >= 15) {
+                      console.error(`SERVER ANTI-LOOP (${type} lines): Aborting stuck model!`);
+                      return true;
+                    }
+                  }
+                  return false;
+                };
+
                 // Ollama returns thinking in message.thinking field
                 if (parsed.message?.thinking) {
                   fullThinking += parsed.message.thinking;
                   safeEnqueue(parsed.message.thinking);
 
-                  // Server-side anti-loop safety (redundant check)
-                  // Split by newlines, sentences or SPACES to catch short repeating codes
-                  const phrases = fullThinking.split(/[.!?\n\s,;]+/).map(l => l.trim()).filter(l => l.length >= 5);
-                  const counts: Record<string, number> = {};
-                  for (const phrase of phrases) {
-                    counts[phrase] = (counts[phrase] || 0) + 1;
-                    if (counts[phrase] >= 35) {
-                      console.error("SERVER ANTI-LOOP: Aborting stuck model!");
-                      ollamaAbort.abort();
-                      safeEnqueue("%%SERVER_ABORT_LOOP%%");
-                      safeClose();
-                      return;
-                    }
+                  if (checkLoop(fullThinking, "thinking")) {
+                    ollamaAbort.abort();
+                    safeEnqueue("%%SERVER_ABORT_LOOP%%");
+                    safeClose();
+                    return;
                   }
                 }
 
@@ -196,6 +223,13 @@ Wymagania dotyczące stylu i metodyki rozwiązania:
                   }
                   fullResponse += parsed.message.content;
                   safeEnqueue(parsed.message.content);
+
+                  if (checkLoop(fullResponse, "content")) {
+                    ollamaAbort.abort();
+                    safeEnqueue("%%SERVER_ABORT_LOOP%%");
+                    safeClose();
+                    return;
+                  }
                 }
               } catch (e) {
                 // Should be rarer now that we buffer incomplete lines
